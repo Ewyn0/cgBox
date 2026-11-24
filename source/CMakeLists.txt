@@ -4,9 +4,8 @@
 cmake_minimum_required(VERSION 3.20 FATAL_ERROR)
 set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} "${CMAKE_SOURCE_DIR}/cmake")
 include(FetchContent)
-set(NAME cgBox)
+set(NAME CGBox)
 project(${NAME})
-
 
 if (NOT IS_DIRECTORY $ENV{VULKAN_SDK})
     message(WARNING "Vulkan SDK not detected, if installed please set VULKAN_SDK env var or manually provide libraries")
@@ -14,13 +13,16 @@ else()
     message(STATUS "Found Vulkan SDK in $ENV{VULKAN_SDK}")
 endif()
 
+if(DEFINED ENV{VULKAN_SDK})
+    list(APPEND CMAKE_PREFIX_PATH "$ENV{VULKAN_SDK}")
+endif()
+
 # SDL3, Volk, VMA, glm and Slang are taken from the SDK
-include_directories($ENV{VULKAN_SDK}/include)
+include_directories(SYSTEM $ENV{VULKAN_SDK}/include)
 # These are not part of the SDK
 include_directories(external/tinyobj)
 include_directories(external/ktx/include)
 include_directories(external/ktx/other_include)
-include_directories(external/tinygltf)
 
 find_package (Vulkan REQUIRED)
 
@@ -32,6 +34,17 @@ if (NOT WIN32)
         EXCLUDE_FROM_ALL
         SYSTEM)
     FetchContent_MakeAvailable(GLM)
+
+endif()
+
+find_package(SDL3 CONFIG)
+
+if(NOT SDL3_FOUND)
+    message(STATUS "SDL3 not found, fetching")
+    FetchContent_Declare(SDL3
+        GIT_REPOSITORY https://github.com/libsdl-org/SDL
+        GIT_TAG release-3.4.8)
+    FetchContent_MakeAvailable(SDL3)
 endif()
 
 set(KTX_DIR ${CMAKE_CURRENT_SOURCE_DIR}/external/ktx)
@@ -43,13 +56,16 @@ set(KTX_SOURCES
     ${KTX_DIR}/lib/memstream.c
     ${KTX_DIR}/lib/filestream.c
     ${KTX_DIR}/lib/vkloader.c)
-add_library(ktx STATIC ${KTX_SOURCES} "pipeline.h")
+add_library(ktx STATIC ${KTX_SOURCES})
 
-if (NOT WIN32)
+if (TARGET Vulkan::Vulkan)
+    target_link_libraries(ktx PUBLIC Vulkan::Vulkan)
+elseif (APPLE)
+    target_link_libraries(ktx PUBLIC $ENV{VULKAN_SDK}/lib/libvulkan.dylib)
+elseif (NOT WIN32)
     target_link_libraries(ktx PUBLIC $ENV{VULKAN_SDK}/lib/libvulkan.so)
 endif()
 
-find_library(SDL_LIBRARY NAMES SDL3 HINTS "$ENV{VULKAN_SDK}/lib" REQUIRED)
 find_library(Slang_LIBRARY NAMES slang slang-compiler HINTS "$ENV{VULKAN_SDK}/lib" REQUIRED)
 
 if(WIN32)
@@ -63,14 +79,16 @@ if(MSVC)
 endif()
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/")
 
-add_executable(${NAME} main.cpp assets/shaders/core/shader.slang "pipeline.h")
+add_executable(${NAME} main.cpp assets/shader.slang)
 target_compile_definitions(${NAME} PRIVATE VK_NO_PROTOTYPES)
 if (WIN32)
     target_compile_definitions(${NAME} PRIVATE _CRT_SECURE_NO_WARNINGS)
 endif()
 set_target_properties(${NAME} PROPERTIES DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_features(${NAME} PRIVATE cxx_std_20)
-target_link_libraries(${NAME} PRIVATE ${SDL_LIBRARY} ktx ${Slang_LIBRARY})
+target_link_libraries(${NAME} PRIVATE SDL3::SDL3 ktx ${Slang_LIBRARY})
 if (NOT WIN32)
     target_link_libraries(${NAME} PRIVATE glm::glm-header-only)
 endif()
+
+add_custom_command(TARGET ${NAME} POST_BUILD COMMAND "${CMAKE_COMMAND}" -E copy $<TARGET_FILE:SDL3::SDL3-shared> $<TARGET_FILE_DIR:${NAME}> VERBATIM)

@@ -7,8 +7,11 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 
 !!! Info
 
-	Last updated 2026-02-07: Non-uniform resource indexing
+	Last updated 2026-10-30: Updated CMake setup, SDL3 is fetched if not present
 
+!!! Danger
+
+	The Slang version from the LunarG Vulkan SDK 1.4.357.0 has a bug that makes shader compilation fail. If you run into this issue, please update to SDK 1.4.363.0 or download Slang version 2026.17.1 (or newer) from [here](https://github.com/shader-slang/slang/releases).
 
 ## Intro
 
@@ -32,11 +35,11 @@ tl;dr: Doing Vulkan in 2026 can be very different from doing Vulkan in 2016. Tha
 
 ## Target audience
 
-The tutorial is focused on writing actual Vulkan code and getting things up and running as fast as possible (possibly in an afternoon). It won't explain programming, software architecture, graphics concepts or how Vulkan works (in detail). Instead it'll often contain links to relevant information like the [Vulkan specification](https://docs.vulkan.org/). You should bring at least basic knowledge of C/C++ and realtime graphics concepts.
+The tutorial is focused on writing actual Vulkan code and getting things up and running as fast as possible (possibly in an afternoon). It won't explain programming, software architecture, graphics concepts or how Vulkan works (in detail). Instead it'll often contain links to relevant information like the [Vulkan specification](https://docs.vulkan.org/). You should bring at least basic knowledge of C/C++ and real-time graphics concepts.
 
 ## Goal
 
-We focus on rasterization, other parts of Vulkan like compute or raytracing are not covered. At the end of this we'll have multiple illuminated and textured 3D objects on screen that can be rotated using the mouse ([screenshot](images/screenshot.png)). Source comes in a single file with a few hundred lines of code, no abstractions, hard to read modern C++ language constructs or object-oriented shenanigans. I believe that being able to follow source code from top to bottom without having to go through multiple layers of abstractions makes it much easier to follow.
+We focus on rasterization, other parts of Vulkan like compute or raytracing are not covered. At the end of this, we'll have multiple illuminated and textured 3D objects on screen that can be rotated using the mouse ([screenshot](images/screenshot.png)). The source comes in a single file with a few hundred lines of code, no abstractions, no hard-to-read modern C++ language constructs, and no object-oriented shenanigans. I believe that being able to follow source code from top to bottom without having to go through multiple layers of abstractions makes it much easier to follow.
 
 ## License
 
@@ -46,7 +49,7 @@ Copyright (c) 2025-2026, [Sascha Willems](https://www.saschawillems.de). The con
 
 Vulkan is an explicit low-level API. Writing code for it can be very verbose. To concentrate on the interesting parts we'll be using the following libraries:
 
-* [SDL](https://www.libsdl.org/) - Windowing and input (and others not used in this tutorial). Without a library like this we would have to write a lot of platform specific code. Alternatives are [GLFW](https://www.glfw.org/) and [SFML](https://www.sfml-dev.org/). SDL has the broadest platform support of these
+* [SDL](https://www.libsdl.org/) - Windowing and input (and other features not used in this tutorial). Without a library like this we would have to write a lot of platform-specific code. Alternatives are [GLFW](https://www.glfw.org/) and [SFML](https://www.sfml-dev.org/). SDL has the broadest platform support of these
 * [Volk](https://github.com/zeux/volk) - Meta-loader that simplifies loading of Vulkan functions
 * [VMA](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator) - Simplifies dealing with memory allocations. Removes some of the verbosity around memory management
 * [glm](https://github.com/g-truc/glm) - A mathematics library with support for things like matrices and vectors
@@ -67,7 +70,7 @@ Vulkan consumes shaders in an intermediate format called [SPIR-V](https://www.kh
 
 ## Vulkan SDK
 
-While it's not required for developing Vulkan applications, the [LunarG Vulkan SDK](https://vulkan.lunarg.com/sdk/home) provides a convenient way to install commonly used libraries and tools, some of which are used in this tutorial. It's therefore recommended to install this. When installing, be sure to select the optional GLM, Volk, SDL3 and Vulkan Memory Allocator components. Alternatively, you can download these from their respective repositories and adjust the include paths in the CMakeLists.txt file.
+While it's not required for developing Vulkan applications, the [LunarG Vulkan SDK](https://vulkan.lunarg.com/sdk/home) provides a convenient way to install commonly used libraries and tools, some of which are used in this tutorial. It's therefore recommended to install this. When installing, be sure to select the optional GLM, Volk, SDL3 and Vulkan Memory Allocator components. Alternatively, you can download missing dependencies from their respective repositories and adjust the include paths in the CMakeLists.txt file.
 
 ## Validation layers
 
@@ -123,13 +126,13 @@ Most important is the `apiVersion`, which tells Vulkan that we want to use Vulka
 	
 	A structure member you'll see a lot is `sType`. The driver needs to know what structure type it has to deal with, and with Vulkan being a C-API there is no other way than specifying it via structure member.
 
-The instance also needs to know about the extensions you want to use. As the name implies, these are used to extend the API. As instance creation (and some other things) are platform specific, the instance needs to know what platform specific extensions you want to use. For Windows e.g. you'd use [VK_KHR_win32_surface](https://docs.vulkan.org/refpages/latest/refpages/source/VK_KHR_win32_surface.html) and [VK_KHR_android_surface](https://docs.vulkan.org/refpages/latest/refpages/source/VK_KHR_android_surface.html) for Android and so on for other platforms.
+The instance also needs to know about the extensions you want to use. As the name implies, these are used to extend the API. As instance creation (and some other things) are platform-specific, the instance needs to know what platform-specific extensions you want to use. For Windows e.g. you'd use [VK_KHR_win32_surface](https://docs.vulkan.org/refpages/latest/refpages/source/VK_KHR_win32_surface.html) and [VK_KHR_android_surface](https://docs.vulkan.org/refpages/latest/refpages/source/VK_KHR_android_surface.html) for Android and so on for other platforms.
 
 !!! Note
 
 	There are two extension types in Vulkan. Instance and device extensions. The former are mostly global, often platform specific extensions independent of your GPU, the latter are based on your GPU's capabilities.
 
-That would mean we'd have to write platform specific code. **But** with a library like SDL we don't have to do that, instead we ask SDL for the platform specific instance extensions:
+That would mean we'd have to write platform-specific code. **But** with a library like SDL we don't have to do that; instead, we ask SDL for the platform-specific instance extensions:
 
 ```cpp
 uint32_t instanceExtensionsCount{ 0 };
@@ -253,7 +256,7 @@ const std::vector<const char*> deviceExtensions{ VK_KHR_SWAPCHAIN_EXTENSION_NAME
 
 	The Vulkan header defines constants for all extensions like `VK_KHR_SWAPCHAIN_EXTENSION_NAME`. You can use these instead of writing their name as a string. This helps to avoid typos in extension names.
 
-Using Vulkan 1.3 as a baseline, we can use the features mentioned [earlier on](#about) without resorting to extensions. When using extension, that would require more code, and checks and fallback paths if an extensions would not be present. With core features, we can instead simply enable them:
+Using Vulkan 1.3 as a baseline, we can use the features mentioned [earlier on](#about) without resorting to extensions. When using extensions, that would require more code, plus checks and fallback paths if an extension were not present. With core features, we can instead simply enable them:
 
 ```cpp
 VkPhysicalDeviceVulkan12Features enabledVk12Features{
@@ -264,13 +267,13 @@ VkPhysicalDeviceVulkan12Features enabledVk12Features{
 	.runtimeDescriptorArray = true,
 	.bufferDeviceAddress = true
 };
-const VkPhysicalDeviceVulkan13Features enabledVk13Features{
+VkPhysicalDeviceVulkan13Features enabledVk13Features{
 	.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
 	.pNext = &enabledVk12Features,
 	.synchronization2 = true,
 	.dynamicRendering = true,
 };
-const VkPhysicalDeviceFeatures enabledVk10Features{
+VkPhysicalDeviceFeatures enabledVk10Features{
 	.samplerAnisotropy = VK_TRUE
 };
 ```
@@ -330,7 +333,7 @@ chk(vmaCreateAllocator(&allocatorCI, &allocator));
 
 ## Window and surface
 
-To "draw" something in Vulkan (the correct term would be "present an image", more on that later) we need a surface. Most of the time, a surface is taken from a window. Creating both is platform specific, as mentioned in the [instance chapter](#instance-setup). So in theory, this *would* require us to write different code paths for all platform we want to support (Windows, Linux, Android, etc.).
+To "draw" something in Vulkan (the correct term would be "present an image", more on that later) we need a surface. Most of the time, a surface is taken from a window. Creating both is platform-specific, as mentioned in the [instance chapter](#instance-setup). So in theory, this *would* require us to write different code paths for all platforms we want to support (Windows, Linux, Android, etc.).
 
 But that's where libraries like SDL come into play. They take care of all the platform specifics for us, so that part becomes dead simple.
 
@@ -361,6 +364,18 @@ chk(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(devices[deviceIndex], surface, &su
 
 To visually present something to a surface (in our case, the window) we need to create a swapchain. It's basically a series of images, storing color information, that you enqueue to the presentation engine of the operating system. The [`VkSwapchainCreateInfoKHR`](https://docs.vulkan.org/refpages/latest/refpages/source/VkSwapchainCreateInfoKHR.html) is pretty extensive and requires some explanation.
 
+First step is getting the correct extent of the swapchain. Usually we can get this from the surface capabilities we just queried, but on [Wayland](https://docs.vulkan.org/spec/latest/chapters/VK_KHR_surface/wsi.html#platformCreateSurface_wayland) this has the special value `0xFFFFFFFF`, which indicate that the surface size will basically be determined by the size of the window:
+
+
+```cpp
+VkExtent2D swapchainExtent{ surfaceCaps.currentExtent };
+if (surfaceCaps.currentExtent.width == 0xFFFFFFFF) {
+	swapchainExtent = { .width = static_cast<uint32_t>(windowSize.x), .height = static_cast<uint32_t>(windowSize.y) };
+}
+```
+
+With the correct extent, we can now set up the information required to create the swapchain:
+
 ```cpp
 const VkFormat imageFormat{ VK_FORMAT_B8G8R8A8_SRGB };
 VkSwapchainCreateInfoKHR swapchainCI{
@@ -369,7 +384,7 @@ VkSwapchainCreateInfoKHR swapchainCI{
 	.minImageCount = surfaceCaps.minImageCount,
 	.imageFormat = imageFormat,
 	.imageColorSpace = VK_COLORSPACE_SRGB_NONLINEAR_KHR,
-	.imageExtent{ .width = surfaceCaps.currentExtent.width, .height = surfaceCaps.currentExtent.height },
+	.imageExtent{.width = swapchainExtent.width, .height = swapchainExtent.height },
 	.imageArrayLayers = 1,
 	.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
 	.preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR,
@@ -416,7 +431,7 @@ for (VkFormat& format : depthFormatList) {
 
 !!! Note
 
-	The Vulkan spec [guarantees]((https://docs.vulkan.org/spec/latest/chapters/formats.html#features-required-format-support)) certain format and usage combinations to be supported on all devices. One such guarantee is for depth formats, where either `VK_FORMAT_D32_SFLOAT_S8_UINT` or `VK_FORMAT_D24_UNORM_S8_UINT` must be supported for use as a depth attachment.
+	The Vulkan spec [guarantees](https://docs.vulkan.org/spec/latest/chapters/formats.html#features-required-format-support) certain format and usage combinations to be supported on all devices. One such guarantee is for depth formats, where either `VK_FORMAT_D32_SFLOAT_S8_UINT` or `VK_FORMAT_D24_UNORM_S8_UINT` must be supported for use as a depth attachment.
 
 The properties of the depth image are then defined in a [`VkImageCreateInfo`](https://docs.vulkan.org/refpages/latest/refpages/source/VkImageCreateInfo.html) structure. Some of these are similar to those found at swapchain creation:
 
@@ -425,7 +440,7 @@ VkImageCreateInfo depthImageCI{
 	.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
 	.imageType = VK_IMAGE_TYPE_2D,
 	.format = depthFormat,
-	.extent{.width = window.getSize().x, .height = window.getSize().y, .depth = 1 },
+	.extent{.width = static_cast<uint32_t>(windowSize.x), .height = static_cast<uint32_t>(windowSize.y), .depth = 1 },
 	.mipLevels = 1,
 	.arrayLayers = 1,
 	.samples = VK_SAMPLE_COUNT_1_BIT,
@@ -434,9 +449,9 @@ VkImageCreateInfo depthImageCI{
 	.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
 };
 ```	
-The image is 2D and uses a format with support for depth. We don't need multiple mip levels or Layers. Using optimal tiling with [`VK_IMAGE_TILING_OPTIMAL`](https://docs.vulkan.org/refpages/latest/refpages/source/VkImageTiling.html) makes sure the image is stored in a format best suited for the GPU. We also need to state our desired usage cases for the image, which is [`VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT`](https://docs.vulkan.org/refpages/latest/refpages/source/VkImageUsageFlagBits.html) as we'll use it as the depth attachment for our render output (more on that later). The initial layout defines the image's content, which we don't have to care about, so we set that to [`VK_IMAGE_LAYOUT_UNDEFINED`](https://docs.vulkan.org/refpages/latest/refpages/source/VkImageLayout.html).
+The image is 2D and uses a format with support for depth. We don't need multiple mip levels or layers. Using optimal tiling with [`VK_IMAGE_TILING_OPTIMAL`](https://docs.vulkan.org/refpages/latest/refpages/source/VkImageTiling.html) makes sure the image is stored in a format best suited for the GPU. We also need to state our desired usage case for the image, which is [`VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT`](https://docs.vulkan.org/refpages/latest/refpages/source/VkImageUsageFlagBits.html), as we'll use it as the depth attachment for our render output (more on that later). The initial layout defines the image's content, which we don't have to care about, so we set that to [`VK_IMAGE_LAYOUT_UNDEFINED`](https://docs.vulkan.org/refpages/latest/refpages/source/VkImageLayout.html).
 
-This is also the first time we'll use VMA to allocate something in Vulkan. Memory allocation for buffers and images in Vulkan is verbose yet often very similar. With VMA we can do away with a lot of that. VMA also takes care of selecting the correct memory types and usage flags, something that would otherwise require a lot of code to get proper.
+This is also the first time we'll use VMA to allocate something in Vulkan. Memory allocation for buffers and images in Vulkan is verbose yet often very similar. With VMA we can do away with a lot of that. VMA also takes care of selecting the correct memory types and usage flags, something that would otherwise require a lot of code to get right.
 
 ```cpp
 VmaAllocationCreateInfo allocCI{
@@ -465,13 +480,13 @@ VkImageViewCreateInfo depthViewCI{
 chk(vkCreateImageView(device, &depthViewCI, nullptr, &depthImageView));
 ```
 
-We need a view to the image we just created and we want to access it as a 2D view. The `subresourceRange` specifies the part of the image we want to access via this view. For images with multiple layers or (mip) levels you could do separate image views to any of these and access an image in different ways. The `aspectMask` refers to the aspect of the image that we want to access via the view. This can be color, stencil, or (in our case) the depth part of the image.
+We need a view to the image we just created and we want to access it as a 2D view. The `subresourceRange` specifies the part of the image we want to access via this view. For images with multiple layers or (mip) levels you could create separate image views for any of these and access an image in different ways. The `aspectMask` refers to the aspect of the image that we want to access via the view. This can be color, stencil, or (in our case) the depth part of the image.
 
 With both the image and the image view created, our depth attachment is now ready to be used later on for rendering.
 
 ## Loading meshes
 
-From Vulkan's perspective there is no technical difference between drawing a single triangle or a complex mesh with thousands of triangles. Both result in some sort of buffer that the GPU will read data from. The GPU does not care where that data comes from.  We could start by displaying a single triangle with hardcoded vertex data but for a learning experience it's much better to load an actual 3D object instead. That's our next step.
+From Vulkan's perspective there is no technical difference between drawing a single triangle or a complex mesh with thousands of triangles. Both result in some sort of buffer that the GPU will read data from. The GPU does not care where that data comes from. We could start by displaying a single triangle with hardcoded vertex data, but for a learning experience it's much better to load an actual 3D object instead. That's our next step.
 
 There are plenty of formats around for storing 3D models. [glTF](https://www.khronos.org/Gltf) for example offers a lot of features and is extensible in a way similar to Vulkan. But we want to keep things simple, so we'll be using the [Wavefront .obj format](https://en.wikipedia.org/wiki/Wavefront_.obj_file) instead. As far as 3D formats go, it won't get more plain than this. And it's supported by many tools like [Blender](https://www.blender.org/).
 
@@ -503,7 +518,7 @@ After a successful call to `LoadObj`, we can access the vertex data stored in th
 
 We'll be using interleaved vertex attributes. Interleaved means, that in memory, for every vertex three floats for the position are followed by three floats for the normal vector (used for lighting), which in turn is followed by two floats for texture coordinates.
 
-To make that work, we need to convert position, normal and texture coordinate values data provided by tinyobj:
+To make that work, we need to convert the position, normal, and texture coordinate data provided by tinyobj:
 
 ```cpp
 const VkDeviceSize indexCount{shapes[0].mesh.indices.size()};	
@@ -514,7 +529,7 @@ for (auto& index : shapes[0].mesh.indices) {
 	Vertex v{
 		.pos = { attrib.vertices[index.vertex_index * 3], -attrib.vertices[index.vertex_index * 3 + 1], attrib.vertices[index.vertex_index * 3 + 2] },
 		.normal = { attrib.normals[index.normal_index * 3], -attrib.normals[index.normal_index * 3 + 1], attrib.normals[index.normal_index * 3 + 2] },
-		.uv = { attrib.texcoords[index.texcoord_index * 2], 1.0 - attrib.texcoords[index.texcoord_index * 2+ 1] }
+		.uv = { attrib.texcoords[index.texcoord_index * 2], 1.0 - attrib.texcoords[index.texcoord_index * 2 + 1] }
 	};
 	vertices.push_back(v);
 	indices.push_back(indices.size());
@@ -542,11 +557,12 @@ Instead of having separate buffers for vertices and indices, we'll put both into
 Similar to creating images earlier on we use VMA to allocate the buffer for storing vertex and index data:
 
 ```cpp
-VmaAllocationCreateInfo bufferAllocCI{
+VmaAllocationCreateInfo vBufferAllocCI{
 	.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_HOST_ACCESS_ALLOW_TRANSFER_INSTEAD_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT,
 	.usage = VMA_MEMORY_USAGE_AUTO
 };
-chk(vmaCreateBuffer(allocator, &bufferCI, &bufferAllocCI, &vBuffer, &vBufferAllocation, nullptr));
+VmaAllocationInfo vBufferAllocInfo{};
+chk(vmaCreateBuffer(allocator, &bufferCI, &vBufferAllocCI, &vBuffer, &vBufferAllocation, &vBufferAllocInfo));
 ```
 
 We again use `VMA_MEMORY_USAGE_AUTO` to have VMA select the correct usage flags for the buffer. The specific `flags` combination of `VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT` and `VMA_ALLOCATION_CREATE_HOST_ACCESS_ALLOW_TRANSFER_INSTEAD_BIT` used here make sure we get a memory type that's located on the GPU (in VRAM) and accessible by the host. While it's possible to store vertices and indices in CPU memory, GPU access to them will be much slower. Early on, CPU accessible VRAM memory types were only available on systems with a unified memory architecture, like mobiles or integrated GPUs. But thanks to [(Re)BAR/SAM](https://en.wikipedia.org/wiki/PCI_configuration_space#Resizable_BAR) even dedicated GPUs can now map most of their VRAM into host address space and make it accessible via the CPU.
@@ -555,14 +571,11 @@ We again use `VMA_MEMORY_USAGE_AUTO` to have VMA select the correct usage flags 
 
 	Without this we'd have to create a so-called "staging" buffer on the host, copy data to that buffer and then submit a buffer copy from staging to the GPU side buffer using a command buffer. That would require a lot more code.
 
-The `VMA_ALLOCATION_CREATE_MAPPED_BIT` flag lets us map the buffer, which in turn lets us directly copy data into VRAM:
+The `VMA_ALLOCATION_CREATE_MAPPED_BIT` gets us a persistently mapped buffer, which in turn lets us directly copy data into VRAM:
 
 ```cpp
-void* bufferPtr{ nullptr };
-chk(vmaMapMemory(allocator, vBufferAllocation, &bufferPtr));
-memcpy(bufferPtr, vertices.data(), vBufSize);
-memcpy(((char*)bufferPtr) + vBufSize, indices.data(), iBufSize);
-vmaUnmapMemory(allocator, vBufferAllocation);
+memcpy(vBufferAllocInfo.pMappedData, vertices.data(), vBufSize);
+memcpy(((char*)vBufferAllocInfo.pMappedData) + vBufSize, indices.data(), iBufSize);
 ```
 
 ## CPU and GPU parallelism
@@ -632,11 +645,10 @@ for (auto i = 0; i < maxFramesInFlight; i++) {
 		.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_HOST_ACCESS_ALLOW_TRANSFER_INSTEAD_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT,
 		.usage = VMA_MEMORY_USAGE_AUTO
 	};
-	chk(vmaCreateBuffer(allocator, &uBufferCI, &uBufferAllocCI, &shaderDataBuffers[i].buffer, &shaderDataBuffers[i].allocation, nullptr));
-	chk(vmaMapMemory(allocator, shaderDataBuffers[i].allocation, &shaderDataBuffers[i].mapped));
+	chk(vmaCreateBuffer(allocator, &uBufferCI, &uBufferAllocCI, &shaderDataBuffers[i].buffer, &shaderDataBuffers[i].allocation, &shaderDataBuffers[i].allocationInfo));
 ```
 
-Creating these buffers is similar to creating the vertex/index buffers for our mesh. The create info structure states that we want to access this buffer via it's device address (`VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT`). The buffer size must (at least) match that of our CPU data structure. We again use VMA to handle the allocation, using the same flags as for the vertex/index buffer to make sure we get a buffer that's accessible by both the CPU and GPU. Once the buffer has been created we map it persistently. Unlike in older APIs, this is perfectly fine in Vulkan and makes it easier to update the buffers later on, as we can just keep a permanent pointer to the buffer (memory).
+Creating these buffers is similar to creating the vertex/index buffers for our mesh. The create info structure states that we want to access this buffer via its device address (`VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT`). The buffer size must (at least) match that of our CPU data structure. We again use VMA to handle the allocation, using the same flags as for the vertex/index buffer to make sure we get a buffer that's accessible by both the CPU and GPU. Using the `VMA_ALLOCATION_CREATE_MAPPED_BIT` flag makes sure the buffer is persistently mapped and gives us a pointer to the buffer in a `VmaAllocationInfo` struct. Unlike older APIs, this is perfectly fine in Vulkan and makes it easier to update the buffers later on, as we can just keep a permanent pointer to the buffer (memory).
 
 !!! Tip
 
@@ -655,7 +667,7 @@ To be able to access the buffer in our shader, we then get its device address an
 
 ## Synchronization objects
 
-Another area where Vulkan is very explicit is [synchronization](https://docs.vulkan.org/spec/latest/chapters/synchronization.html). Other APIs like OpenGL did this implicitly for us. But here, we need to make sure that access to GPU resources is properly guarded to avoid any write/read hazards that could happen by e.g. the CPU starting to write to memory still in use by the GPU. This is somewhat similar to doing multithreading on the CPU but more complicated because we need to make this work between the CPU and GPU, both being very different type of processing units, and also on the GPU itself.
+Another area where Vulkan is very explicit is [synchronization](https://docs.vulkan.org/spec/latest/chapters/synchronization.html). Other APIs like OpenGL did this implicitly for us. But here, we need to make sure that access to GPU resources is properly guarded to avoid any write/read hazards that could happen by e.g. the CPU starting to write to memory still in use by the GPU. This is somewhat similar to doing multithreading on the CPU, but more complicated because we need to make this work between the CPU and GPU, both being very different types of processing units, and also on the GPU itself.
 
 !!! Warning
 
@@ -679,10 +691,10 @@ VkFenceCreateInfo fenceCI{
 };
 for (auto i = 0; i < maxFramesInFlight; i++) {
 	chk(vkCreateFence(device, &fenceCI, nullptr, &fences[i]));
-	chk(vkCreateSemaphore(device, &semaphoreCI, nullptr, &presentSemaphores[i]));
+	chk(vkCreateSemaphore(device, &semaphoreCI, nullptr, &imageAcquiredSemaphores[i]));
 }
-renderSemaphores.resize(swapchainImages.size());
-for (auto& semaphore : renderSemaphores) {
+renderCompleteSemaphores.resize(swapchainImages.size());
+for (auto& semaphore : renderCompleteSemaphores) {
 	chk(vkCreateSemaphore(device, &semaphoreCI, nullptr, &semaphore));
 }
 ```
@@ -710,7 +722,7 @@ VkCommandPoolCreateInfo commandPoolCI{
 chk(vkCreateCommandPool(device, &commandPoolCI, nullptr, &commandPool));
 ```
 
-The [`VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT`](https://docs.vulkan.org/refpages/latest/refpages/source/VkCommandPoolCreateFlagBits.html) flag lets us implicitly reset command buffers when [recording them](#record-command-buffer). We also have to specify the queue family that the command buffers allocated from this pool will be submitted too.
+As we explicitly reset command buffers before [recording them](#record-command-buffer), we need to set the [`VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT`](https://docs.vulkan.org/refpages/latest/refpages/source/VkCommandPoolCreateFlagBits.html) flag. We also have to specify the queue family that the command buffers allocated from this pool will be submitted to.
 
 !!! Tip
 
@@ -731,17 +743,17 @@ A call to [vkAllocateCommandBuffers](https://docs.vulkan.org/refpages/latest/ref
 
 ## Loading textures
 
-We are now going to load the textures used for rendering the 3D models. In Vulkan, those are images, just like the swapchain or depth image. From a GPU's perspective, images are more complex than buffers, something that's reflected in the verbosity around getting them uploaded to the GPU. 
+We are now going to load the textures used for rendering the 3D models. In Vulkan, textures are images, just like the swapchain or depth image. From a GPU's perspective, images are more complex than buffers, something that's reflected in the verbosity around getting them uploaded to the GPU. 
 
-There are lots of image formats, but we'll go with [KTX](https://www.khronos.org/ktx/), a container format by Khronos. Unlike formats such as JPEG or PNG, it stores images in native GPU formats, meaning we can directly upload them without having to decompress or convert. It also supports GPU specific features like storing mip maps, 3D textures and cubemaps. One tool for creating KTX image files is [PVRTexTool](https://developer.imaginationtech.com/solutions/pvrtextool/).
+There are a lot of image file formats around, but we'll go with [KTX](https://www.khronos.org/ktx/), a container format by Khronos. Unlike file formats such as JPEG or PNG, it stores images in native GPU layout, meaning we can directly upload them without having to decompress or convert. It also supports GPU specific features like storing mip maps, 3D textures and cubemaps. One tool for creating KTX image files is [PVRTexTool](https://developer.imaginationtech.com/solutions/pvrtextool/).
 
-With the help of that library, Loading such a file from disk is trivial:
+With the help of that library, loading such a file from disk is trivial:
 
 ```cpp
 for (auto i = 0; i < textures.size(); i++) {
 	ktxTexture* ktxTexture{ nullptr };
 	std::string filename = "assets/suzanne" + std::to_string(i) + ".ktx";
-	ktxTexture_CreateFromNamedFile("assets/suzanne.ktx", KTX_TEXTURE_CREATE_LOAD_IMAGE_DATA_BIT, &ktxTexture);
+	ktxTexture_CreateFromNamedFile(filename.c_str(), KTX_TEXTURE_CREATE_LOAD_IMAGE_DATA_BIT, &ktxTexture);
 	...
 ```
 
@@ -773,14 +785,14 @@ The format is read from the texture using `ktxTexture_GetVkFormat`, width, heigh
 We also create a view through which the image (texture) will be accessed. In our case we want to access the whole image, including all mip levels:
 
 ```cpp
-VkImageViewCreateInfo texVewCI{
+VkImageViewCreateInfo texViewCI{
 	.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
 	.image = textures[i].image,
 	.viewType = VK_IMAGE_VIEW_TYPE_2D,
 	.format = texImgCI.format,
 	.subresourceRange = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .levelCount = ktxTexture->numLevels, .layerCount = 1 }
 };
-chk(vkCreateImageView(device, &texVewCI, nullptr, &textures[i].view));
+chk(vkCreateImageView(device, &texViewCI, nullptr, &textures[i].view));
 ```
 
 With the empty image created it's time to upload data. Unlike buffers, we can't simply memcpy data to an image. That's because [optimal tiling](https://docs.vulkan.org/refpages/latest/refpages/source/VkImageTiling.html) stores texels in a hardware-specific layout and we have no way to convert to that. Instead we have to create an intermediate buffer that we copy the data to, and then issue a command to the GPU that copies this buffer to the image, doing the conversion in turn.
@@ -799,7 +811,7 @@ VmaAllocationCreateInfo imgSrcAllocCI{
 	.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT,
 	.usage = VMA_MEMORY_USAGE_AUTO
 };
-chk(vmaCreateBuffer(allocator, &imgSrcBufferCI, &imgSrcAllocCI, &imgSrcBuffer, &imgSrcAllocation, nullptr));
+chk(vmaCreateBuffer(allocator, &imgSrcBufferCI, &imgSrcAllocCI, &imgSrcBuffer, &imgSrcAllocation, &imgSrcAllocInfo));
 ```
 
 This buffer will be used as a temporary source for a buffer-to-image copy, so the only flag we need is [`VK_BUFFER_USAGE_TRANSFER_SRC_BIT`](https://docs.vulkan.org/refpages/latest/refpages/source/VkBufferUsageFlagBits.html). The allocation is handled by VMA, once again.
@@ -807,9 +819,7 @@ This buffer will be used as a temporary source for a buffer-to-image copy, so th
 As the buffer was created with the mappable bit, getting the image data into that buffer is again just a matter of a simple `memcpy`:
 
 ```cpp
-void* imgSrcBufferPtr{ nullptr };
-chk(vmaMapMemory(allocator, imgSrcAllocation, &imgSrcBufferPtr));
-memcpy(imgSrcBufferPtr, ktxTexture->pData, ktxTexture->dataSize);
+memcpy(imgSrcAllocInfo.pMappedData, ktxTexture->pData, ktxTexture->dataSize);
 ```
 
 Next we need to copy the image data from that buffer to the optimal tiled image on the GPU. For that we have to create a command buffer. We'll get into the detail on how they work [later on](#record-command-buffer). We also create a fence that's used to wait for the command buffer to finish execution:
@@ -879,12 +889,16 @@ VkImageMemoryBarrier2 barrierTexRead{
 barrierTexInfo.pImageMemoryBarriers = &barrierTexRead;
 vkCmdPipelineBarrier2(cbOneTime, &barrierTexInfo);
 chk(vkEndCommandBuffer(cbOneTime));
-VkSubmitInfo oneTimeSI{
-	.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
-	.commandBufferCount = 1,
-	.pCommandBuffers = &cbOneTime
+VkCommandBufferSubmitInfo cbOneTimeSubmitInfo{
+	.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO,
+	.commandBuffer = cbOneTime
 };
-chk(vkQueueSubmit(queue, 1, &oneTimeSI, fenceOneTime));
+VkSubmitInfo2 oneTimeSI{
+	.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2,
+	.commandBufferInfoCount = 1,
+	.pCommandBufferInfos = &cbOneTimeSubmitInfo
+};
+chk(vkQueueSubmit2(queue, 1, &oneTimeSI, fenceOneTime));
 chk(vkWaitForFences(device, 1, &fenceOneTime, VK_TRUE, UINT64_MAX));
 ```
 
@@ -920,11 +934,11 @@ textureDescriptors.push_back({
 });
 ```
 
-Now that we have uploaded the texture images, put them into the correct layout and know how to sample them, we need a way for the GPU to access them in the shader. From the GPU's point of view, images are more complicated than buffers as the GPU needs more information on what they look like an how they're accessed. This is where [descriptors](https://docs.vulkan.org/spec/latest/chapters/descriptorsets.html) are required, handles that represent (describe, hence the name) shader resources. 
+Now that we have uploaded the texture images, put them into the correct layout and know how to sample them, we need a way for the GPU to access them in the shader. From the GPU's point of view, images are more complicated than buffers as the GPU needs more information on what they look like and how they're accessed. This is where [descriptors](https://docs.vulkan.org/spec/latest/chapters/descriptorsets.html) are required, handles that represent (describe, hence the name) shader resources. 
 
 In earlier Vulkan versions we would also have to use them for buffers, but as noted in the [shader data buffers](#shader-data-buffers) chapter, buffer device address saves us from doing that. There's no easy to use or widely available equivalent to that for images yet.
 
-And while descriptor handling is still one of the most verbose parts, using [Descriptor indexing](https://docs.vulkan.org/refpages/latest/refpages/source/VK_EXT_descriptor_indexing.html), simplifies this significantly respectively makes it easier to scale. With that feature we can go for a "bindless" setup, where all textures are put into one large array and indexed in the [shader](#the-shader) rather than having to create and bind descriptor sets for each and every texture. To demonstrate how this works we'll be loading multiple textures. This approach scales up no matter how many textures you use (within the limits of what the GPU supports).
+And while descriptor handling is still one of the most verbose parts, using [descriptor indexing](https://docs.vulkan.org/refpages/latest/refpages/source/VK_EXT_descriptor_indexing.html) simplifies this significantly and makes it easier to scale. With that feature we can go for a "bindless" setup, where all image descriptors for the textures are put into one large array and indexed in the [shader](#the-shader) rather than having to create and bind descriptor sets for every texture. To demonstrate how this works, we'll be loading multiple textures. This approach scales up no matter how many textures you use (within the limits of what the GPU supports).
 
 First we define the interface between our application and the shader in the form of a descriptor set layout:
 
@@ -973,7 +987,7 @@ chk(vkCreateDescriptorPool(device, &descPoolCI, nullptr, &descriptorPool));
 
 The number of descriptor types we want to allocate must be specified here upfront. We need as many descriptors for combined image and samplers as we load textures. We also have to specify how many descriptor sets (**not** descriptors) we want to allocate via `maxSets`. That's one, because with descriptor indexing, we use an array of combined image and samplers. It's also only ever accessed by the GPU, so there is no need to duplicate it per max. frames in flight. Getting pool size right is important, as allocations beyond the requested counts will fail.
 
-Next we allocate the descriptor set from that pool. While the descriptor set layout defines the interface, the descriptor contains the actual descriptor data. The reason that layouts and sets are split is because you can mix layouts and re-use them for different descriptors sets. 
+Next we allocate the descriptor set from that pool. While the descriptor set layout defines the interface, the descriptor contains the actual descriptor data. The reason that layouts and sets are split is because you can mix layouts and re-use them for different descriptor sets. 
 
 ```cpp
 uint32_t variableDescCount{ static_cast<uint32_t>(textures.size()) };
@@ -1022,7 +1036,7 @@ To compile Slang shaders, we first create a global Slang session, which is the c
 slang::createGlobalSession(slangGlobalSession.writeRef());
 ```
 
-Next we create a session to define our compilations scope. We want to compile to SPIR-V, so we set the target `format` to `SLANG_SPIRV`. We use [SPIR-V 1.4](https://docs.vulkan.org/refpages/latest/refpages/source/VK_KHR_spirv_1_4.html) as the baseline for shader features. This has been core since Vulkan 1.2, so it's guaranteed to be supported in our case. We also change the `defaultMatrixLayoutMode` to a column major layout to match the layout of the GLM library we use to construct matrices later on:
+Next we create a session to define our compilation scope. We want to compile to SPIR-V, so we set the target `format` to `SLANG_SPIRV`. We use [SPIR-V 1.4](https://docs.vulkan.org/refpages/latest/refpages/source/VK_KHR_spirv_1_4.html) as the baseline for shader features. This has been core since Vulkan 1.2, so it's guaranteed to be supported in our case. We also change the `defaultMatrixLayoutMode` to a column-major layout to match the layout of the GLM library we use to construct matrices later on:
 
 ```cpp
 auto slangTargets{ std::to_array<slang::TargetDesc>({ {
@@ -1136,9 +1150,9 @@ float4 main(VSOutput input) {
 
 	Slang lets us put all shader stages into a single file. That removes the need to duplicate the shader interface or having to put that into shared includes. It also makes it easier to read (and edit) the shader.
 
-It contains two shading stages and starts with defining structures that are used by the different stages. The `ShaderData` structure matches the layout of the shader data structure defined on the [CPU-side](#shader-data-buffers).
+It contains two shading stages and starts with defining structures that are used by the different stages. The `ShaderData` structure matches the layout of the shader data structure defined on the [CPU side](#shader-data-buffers).
 
-First is the vertex shader, marked by the `[shader("vertex")]` attribute. It takes in vertices defined as per `VSInput`, matching the vertex layout from the [graphics pipeline](#graphics-pipeline). The vertex shader will be invoked for every vertex [drawn](#record-command-buffer). As we use buffer device address, we pass and access the UBO as a pointer. As we draw multiple instances of our 3D model and want to use different matrices for every instance, we use the built-in `SV_VulkanInstanceID` system value to index into the model matrices. We also want to highlight the selected model, so if the current instance matches that selection, we pass a different color factor to the fragment shader.
+First is the vertex shader, marked by the `[shader("vertex")]` attribute. It takes in vertices defined by `VSInput`, matching the vertex layout from the [graphics pipeline](#graphics-pipeline). The vertex shader will be invoked for every vertex [drawn](#record-command-buffer). As we use buffer device address, we pass and access the UBO as a pointer. Slang will translate this to a PushConstant, that is why we needed one in the pipeline layout. As we draw multiple instances of our 3D model and want to use different matrices for every instance, we use the built-in `SV_VulkanInstanceID` system value to index into the model matrices. We also want to highlight the selected model, so if the current instance matches that selection, we pass a different color factor to the fragment shader.
 
 Second is the fragment shader, marked by the `[shader("fragment")]` attribute. First we calculate some basic lighting using the [phong reflection model](https://en.wikipedia.org/wiki/Phong_reflection_model) with values passed from the vertex shader. Then, to demonstrate descriptor indexing, we read from the array of textures (`Sampler2D textures[]`) using the instance index, and finally combine that with the lighting calculation. This is written to the current color attachment.
 
@@ -1148,9 +1162,9 @@ Another area where Vulkan strongly differs from OpenGL is state management. Open
 
 !!! Note
 
-	There is *some* state in Vulkan that can be dynamic. Mostly basic state like viewport and scissor setup. Them being dynamic is not an issue for drivers. There are several extensions that make additional state dynamic, but we're not going to use them here.
+	There is *some* state in Vulkan that can be dynamic. Mostly basic state like viewport and scissor setup. Having it be dynamic is not an issue for drivers. There are several extensions that make additional state dynamic, but we're not going to use them here.
 
-Vulkan supports [pipeline types](https://docs.vulkan.org/refpages/latest/refpages/source/VkPipelineBindPoint.html) specific to use-cases like graphics, compute, raytracing. As such, setting up a pipeline depends what we want to achieve. In our case, that's graphics (aka [rasterization](https://en.wikipedia.org/wiki/Rasterisation)) so we'll be creating a graphics pipeline.
+Vulkan supports [pipeline types](https://docs.vulkan.org/refpages/latest/refpages/source/VkPipelineBindPoint.html) specific to use cases like graphics, compute, and raytracing. As such, setting up a pipeline depends on what we want to achieve. In our case, that's graphics (aka [rasterization](https://en.wikipedia.org/wiki/Rasterisation)), so we'll be creating a graphics pipeline.
 
 First we create a pipeline layout. This defines the interface between the pipeline and our shaders. Pipeline layouts are separate objects as you can mix and match them for use with other pipelines:
 
@@ -1348,14 +1362,14 @@ There's a lot happening inside the loop, so we'll now look at each part separate
 
 As discussed in [CPU and GPU parallelism](#cpu-and-gpu-parallelism), one area where we can overlap CPU and GPU work is command buffer recording. We want to have the CPU start recording the next command buffer while the GPU is still working on the previous one.
 
-To do that, we wait for fence of the last frame the GPU has worked on to finish execution:
+To do that, we wait for the fence of the last frame the GPU has worked on to finish execution:
 
 ```cpp
 chk(vkWaitForFences(device, 1, &fences[frameIndex], true, UINT64_MAX));
 chk(vkResetFences(device, 1, &fences[frameIndex]));
 ```
 
-The call to [vkWaitForFences](https://docs.vulkan.org/refpages/latest/refpages/source/vkWaitForFences.html) will wait on the CPU until the GPU has signalled it has finished all work submitted with that fence. We use a deliberately large timeout value of `UINT64_MAX`. As the fence is still in signaled state, we also need to [reset](https://docs.vulkan.org/refpages/latest/refpages/source/vkResetFences.html) for the next submission.
+The call to [vkWaitForFences](https://docs.vulkan.org/refpages/latest/refpages/source/vkWaitForFences.html) will wait on the CPU until the GPU has signalled it has finished all work submitted with that fence. We use a deliberately large timeout value of `UINT64_MAX`. As the fence is still in the signaled state, we also need to [reset](https://docs.vulkan.org/refpages/latest/refpages/source/vkResetFences.html) it for the next submission.
 
 !!! Note
 
@@ -1366,7 +1380,7 @@ The call to [vkWaitForFences](https://docs.vulkan.org/refpages/latest/refpages/s
 As we don't have direct control over the [swapchain images](#swapchain), we need to "ask" (acquire) the swapchain for the next index to be used in this frame:
 
 ```cpp
-chkSwapchain(vkAcquireNextImageKHR(device, swapchain, UINT64_MAX, presentSemaphores[frameIndex], VK_NULL_HANDLE, &imageIndex));
+chkSwapchain(vkAcquireNextImageKHR(device, swapchain, UINT64_MAX, imageAcquiredSemaphores[frameIndex], VK_NULL_HANDLE, &imageIndex));
 ```
 
 It's important to use the image index returned by [vkAcquireNextImageKHR](https://docs.vulkan.org/refpages/latest/refpages/source/vkAcquireNextImageKHR.html) to access the swapchain images. That's because there is no guarantee that images are acquired in consecutive order. That's one of the reasons we have two indices.
@@ -1382,7 +1396,7 @@ We also pass a [semaphore](#synchronization-objects) to this function which will
 We want the next frame to use up-to-date user inputs. This is safe to do now after waiting for the fence. For that we update matrices from current data using glm:
 
 ```cpp
-shaderData.projection = glm::perspective(glm::radians(45.0f), (float)window.getSize().x / (float)window.getSize().y, 0.1f, 32.0f);
+shaderData.projection = glm::perspective(glm::radians(45.0f), (float)windowSize.x / (float)windowSize.y, 0.1f, 32.0f);
 shaderData.view = glm::translate(glm::mat4(1.0f), camPos);
 for (auto i = 0; i < 3; i++) {
 	auto instancePos = glm::vec3((float)(i - 1) * 3.0f, 0.0f, 0.0f);
@@ -1393,7 +1407,7 @@ for (auto i = 0; i < 3; i++) {
 A simple `memcpy` to the shader data buffer's persistently mapped pointer is sufficient to make this available to the GPU (and with that our shader):
 
 ```cpp
-memcpy(shaderDataBuffers[frameIndex].mapped, &shaderData, sizeof(ShaderData));
+memcpy(shaderDataBuffers[frameIndex].allocationInfo.pMappedData, &shaderData, sizeof(ShaderData));
 ```
 
 This works because the [shader data buffers](#shader-data-buffers) are stored in a memory type accessible by both the CPU (for writing) and the GPU (for reading). With the preceding fence synchronization we also made sure that the CPU won't start writing to that shader data buffer before the GPU has finished reading from it.
@@ -1429,15 +1443,15 @@ chk(vkBeginCommandBuffer(cb, &cbBI));
 
 The [`VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT`](https://docs.vulkan.org/refpages/latest/refpages/source/VkCommandBufferUsageFlagBits.html) flag affects how lifecycle moves to invalid state after execution and can be used as an optimization hint by drivers. After calling [vkBeginCommandBuffer](https://docs.vulkan.org/refpages/latest/refpages/source/vkBeginCommandBuffer.html), which moves the command buffer into recording state, we can start recording the actual commands.
 
-During rendering, color information will be written to the current [swapchain image](#swapchain), depth information will be written to the [depth image](#depth-attachment). As we learned in [loading textures](#loading-textures), optimal tiled images need to be in the correct layout for their indented use case. As such, the first step is to issue layout transitions for both of them:
+During rendering, color information will be written to the current [swapchain image](#swapchain), depth information will be written to the [depth image](#depth-attachment). As we learned in [loading textures](#loading-textures), optimal tiled images need to be in the correct layout for their itended use case. As such, the first step is to issue layout transitions for both of them:
 
 ```cpp
 std::array<VkImageMemoryBarrier2, 2> outputBarriers{
 	VkImageMemoryBarrier2{
 		.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-		.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+		.srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
 		.srcAccessMask = 0,
-		.dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+		.dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
 		.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
 		.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
 		.newLayout = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
@@ -1446,9 +1460,9 @@ std::array<VkImageMemoryBarrier2, 2> outputBarriers{
 	},
 	VkImageMemoryBarrier2{
 		.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-		.srcStageMask = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
+		.srcStageMask = VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
 		.srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
-		.dstStageMask = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
+		.dstStageMask = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT,
 		.dstAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
 		.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
 		.newLayout = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
@@ -1506,7 +1520,7 @@ Calling [vkCmdBeginRendering](https://docs.vulkan.org/refpages/latest/refpages/s
 ```cpp
 VkRenderingInfo renderingInfo{
 	.sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
-	.renderArea{.extent{.width = window.getSize().x, .height = window.getSize().y }},
+	.renderArea{.extent{.width = static_cast<uint32_t>(windowSize.x), .height = static_cast<uint32_t>(windowSize.y) }},
 	.layerCount = 1,
 	.colorAttachmentCount = 1,
 	.pColorAttachments = &colorAttachmentInfo,
@@ -1521,13 +1535,13 @@ We start by setting up the [viewport](https://docs.vulkan.org/spec/latest/chapte
 
 ```cpp
 VkViewport vp{
-    .width = static_cast<float>(window.getSize().x),
-    .height = static_cast<float>(window.getSize().y),
+    .width = static_cast<float>(windowSize.x),
+    .height = static_cast<float>(windowSize.y),
     .minDepth = 0.0f,
     .maxDepth = 1.0f
 };
 vkCmdSetViewport(cb, 0, 1, &vp);
-VkRect2D scissor{ .extent{ .width = window.getSize().x, .height = window.getSize().y } };
+VkRect2D scissor{ .extent{ .width = static_cast<uint32_t>(windowSize.x), .height = static_cast<uint32_t>(windowSize.y) } };
 vkCmdSetScissor(cb, 0, 1, &scissor);
 ```
 
@@ -1570,11 +1584,11 @@ And transition the swapchain image that we just used as an attachment (to output
 ```cpp
 VkImageMemoryBarrier2 barrierPresent{
 	.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-	.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+	.srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
 	.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
-	.dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+	.dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
 	.dstAccessMask = 0,
-	.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+	.oldLayout = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
 	.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
 	.image = swapchainImages[imageIndex],
 	.subresourceRange{.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .levelCount = 1, .layerCount = 1 }
@@ -1602,25 +1616,37 @@ This moves it to the [executable state](https://docs.vulkan.org/spec/latest/chap
 In order to execute the commands we just recorded we need to submit the command buffer to a matching queue. In a real-world application it's not uncommon to have multiple queues of different types and also more complex submission patterns. But we only use graphics commands (no compute or ray tracing) and as such also only have a single graphics queue to which we submit our current frame's command buffer:
 
 ```cpp
-VkPipelineStageFlags waitStages = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-VkSubmitInfo submitInfo{
-	.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
-	.waitSemaphoreCount = 1,
-	.pWaitSemaphores = &presentSemaphores[frameIndex],
-	.pWaitDstStageMask = &waitStages,
-	.commandBufferCount = 1,
-	.pCommandBuffers = &cb,
-	.signalSemaphoreCount = 1,
-	.pSignalSemaphores = &renderSemaphores[imageIndex],
+VkSemaphoreSubmitInfo waitSemaphoreInfo{
+	.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
+	.semaphore = imageAcquiredSemaphores[frameIndex],
+	.stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
 };
-chk(vkQueueSubmit(queue, 1, &submitInfo, fences[frameIndex]));
+VkCommandBufferSubmitInfo commandBufferSubmitInfo{
+	.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO,
+	.commandBuffer = cb
+};
+VkSemaphoreSubmitInfo signalSemaphoreInfo{
+	.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
+	.semaphore = renderCompleteSemaphores[imageIndex],
+	.stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+};
+VkSubmitInfo2 submitInfo{
+	.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2,
+	.waitSemaphoreInfoCount = 1,
+	.pWaitSemaphoreInfos = &waitSemaphoreInfo,
+	.commandBufferInfoCount = 1,
+	.pCommandBufferInfos = &commandBufferSubmitInfo,
+	.signalSemaphoreInfoCount = 1,
+	.pSignalSemaphoreInfos = &signalSemaphoreInfo,
+};
+chk(vkQueueSubmit2(queue, 1, &submitInfo, fences[frameIndex]));
 ```
 
-The [`VkSubmitInfo`](https://docs.vulkan.org/refpages/latest/refpages/source/VkSubmitInfo.html) structure needs some explanation, esp. in regards to synchronization. Earlier on we learned about the [synchronization primitives](#synchronization-objects) that we need to properly synchronize work between CPU and GPU and the GPU itself. And this is where it all comes together.
+The [`VkSubmitInfo2`](https://docs.vulkan.org/refpages/latest/refpages/source/VkSubmitInfo2.html) structure needs some explanation, esp. in regards to synchronization. Earlier on we learned about the [synchronization primitives](#synchronization-objects) that we need to properly synchronize work between CPU and GPU and the GPU itself. And this is where it all comes together.
 
-The semaphore in `pWaitSemaphores` makes sure the submitted command buffer(s) won't start execution before the presentation of the current frame has finished. The pipeline stage in `pWaitDstStageMask` will make that wait happen at the color attachment output stage of the pipeline, so (in theory) the GPU might already start doing work on parts of the pipeline that come before this, e.g. fetching vertices. The signal semaphore in `pSignalSemaphores` on the other hand is a semaphore that's signalled by the GPU once command buffer execution has completed. This combination ensures that no read/write hazards occur that would have the GPU read from or write to resources still in use.
+The wait semaphore in `pWaitSemaphoreInfos` ensures that execution of the command buffer does not begin until the swapchain image we want to render to has been acquired. This means presentation has finished and the image has been released by the presentation engine. This is required because swapchain images are owned by the presentation engine rather than by our application. The stage specified in `stageMask` makes that wait happen at the color attachment output stage, so in theory the GPU may already begin work on earlier pipeline stages, such as vertex fetching. The signal semaphore in `pSignalSemaphoreInfos`, on the other hand, is signaled by the GPU once command buffer execution has completed and ensures that presentation does not begin until the command buffer has finished execution. Together, these guarantees prevent read/write hazards that could cause the GPU to read from or write to resources that are still in use.
 
-Notice the distinction between using `frameIndex` for the present semaphore and `imageIndex` for the render semaphore. This is because `vkQueuePresentKHR` (see below) has no way to signal without a certain extension (not yet available everywhere). To work around this we decouple the two semaphore types and use one present semaphore per swapchain image instead. An in-depth explanation for this can be found in the [Vulkan Guide](https://docs.vulkan.org/guide/latest/swapchain_semaphore_reuse.html).
+Notice the distinction between using `frameIndex` for the image-acquired semaphore and `imageIndex` for the render-complete semaphore. This is because `vkQueuePresentKHR` (see below) cannot signal a semaphore without a certain extension, which is not yet available everywhere. To work around this, we decouple the two semaphore types and use one render-complete semaphore per swapchain image instead. An in-depth explanation can be found in the [Vulkan Guide](https://docs.vulkan.org/guide/latest/swapchain_semaphore_reuse.html).
 
 !!! Warning
 
@@ -1640,7 +1666,7 @@ The final step to get our rendering results to the screen is presenting the curr
 VkPresentInfoKHR presentInfo{
 	.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
 	.waitSemaphoreCount = 1,
-	.pWaitSemaphores = &renderSemaphores[imageIndex],
+	.pWaitSemaphores = &renderCompleteSemaphores[imageIndex],
 	.swapchainCount = 1,
 	.pSwapchains = &swapchain,
 	.pImageIndices = &imageIndex
@@ -1648,7 +1674,7 @@ VkPresentInfoKHR presentInfo{
 chkSwapchain(vkQueuePresentKHR(queue, &presentInfo));
 ```
 
-Calling [vkQueuePresentKHR](https://docs.vulkan.org/refpages/latest/refpages/source/vkQueuePresentKHR.html) will enqueue the image for presentation after waiting for the render semaphore. That guarantees the image won't be presented until our rendering commands have finished. 
+Calling [vkQueuePresentKHR](https://docs.vulkan.org/refpages/latest/refpages/source/vkQueuePresentKHR.html) will enqueue the image for presentation and waits on the render finish semaphore. This guarantees the image won't be presented until all rendering commands have finished. 
 
 ### Poll events
 
@@ -1708,10 +1734,10 @@ The swapchain needs to be recreated when the window is resized or if its surface
 ```cpp
 if (updateSwapchain) {
 	updateSwapchain = false;
-	vkDeviceWaitIdle(device);
+	chk(vkDeviceWaitIdle(device));
 	chk(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(devices[deviceIndex], surface, &surfaceCaps));
 	swapchainCI.oldSwapchain = swapchain;
-	swapchainCI.imageExtent = { .width = static_cast<uint32_t>(resized->size.x), .height = static_cast<uint32_t>(resized->size.y) };
+	swapchainCI.imageExtent = { .width = static_cast<uint32_t>(windowSize.x), .height = static_cast<uint32_t>(windowSize.y) };
 	chk(vkCreateSwapchainKHR(device, &swapchainCI, nullptr, &swapchain));
 	for (auto i = 0; i < imageCount; i++) {
 		vkDestroyImageView(device, swapchainImageViews[i], nullptr);
@@ -1730,10 +1756,17 @@ if (updateSwapchain) {
 		};
 		chk(vkCreateImageView(device, &viewCI, nullptr, &swapchainImageViews[i]));
 	}
+	for (auto& semaphore : renderCompleteSemaphores) {
+		vkDestroySemaphore(device, semaphore, nullptr);
+	}
+	renderCompleteSemaphores.resize(imageCount);
+	for (auto& semaphore : renderCompleteSemaphores) {
+		chk(vkCreateSemaphore(device, &semaphoreCI, nullptr, &semaphore));
+	}	
 	vkDestroySwapchainKHR(device, swapchainCI.oldSwapchain, nullptr);
 	vmaDestroyImage(allocator, depthImage, depthImageAllocation);
 	vkDestroyImageView(device, depthImageView, nullptr);
-	depthImageCI.extent = { .width = static_cast<uint32_t>(window.getSize().x), .height = static_cast<uint32_t>(window.getSize().y), .depth = 1 };
+	depthImageCI.extent = { .width = static_cast<uint32_t>(windowSize.x), .height = static_cast<uint32_t>(windowSize.y), .depth = 1 };
 	VmaAllocationCreateInfo allocCI{
 		.flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT,
 		.usage = VMA_MEMORY_USAGE_AUTO
@@ -1752,7 +1785,7 @@ if (updateSwapchain) {
 
 This looks intimidating at first, but it's mostly code we already used earlier on to create the swapchain and the depth image. Before we can recreate these, we call [vkDeviceWaitIdle](https://docs.vulkan.org/refpages/latest/refpages/source/vkDeviceWaitIdle.html) to wait until the GPU has completed all outstanding operations. This makes sure that none of those objects are still in use by the GPU.
 
-An important difference is setting the `oldSwapchain` member of the swapchain create info. This is necessary during recreation to allow the application to continue presenting any already acquired image. Remember we don't have control over those, as they're owned by the swapchain (and the operating system). Other than that it's a simple matter of destroying existing objects (`vkDestroy*`) and creating them a new just like we did earlier on albeit with the new size of the window.
+An important difference here is setting the `oldSwapchain` member of the swapchain create info. This is necessary during recreation to allow the application to continue presenting any already acquired image. Remember we don't have control over those, as they're owned by the swapchain (and the operating system). Other than that it's a simple matter of destroying existing objects (`vkDestroy*`) and recreating them just like we did earlier on using the new size of the window.
 
 ## Cleaning up
 
@@ -1762,7 +1795,7 @@ Destroying Vulkan resources is just as explicit as creating them. In theory you 
 chk(vkDeviceWaitIdle(device));
 for (auto i = 0; i < maxFramesInFlight; i++) {
 	vkDestroyFence(device, fences[i], nullptr);
-	vkDestroySemaphore(device, presentSemaphores[i], nullptr);
+	vkDestroySemaphore(device, imageAcquiredSemaphores[i], nullptr);
 	...
 }
 vmaDestroyImage(allocator, depthImage, depthImageAllocation);
