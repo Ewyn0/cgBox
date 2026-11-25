@@ -14,6 +14,7 @@
 #include <filesystem>
 #define VMA_IMPLEMENTATION
 #include <vma/vk_mem_alloc.h>
+#define GLM_IMPLEMENTATION
 #define GLM_FORCE_RADIANS
 #define GLM_FORCE_DEPTH_ZERO_TO_ONE
 #include <glm/glm.hpp>
@@ -25,6 +26,10 @@
 #include <ktxvulkan.h>
 #define TINYOBJLOADER_IMPLEMENTATION
 #include <tiny_obj_loader.h>
+#define TINYGLTF_IMPLEMENTATION
+#define STB_IMAGE_IMPLEMENTATION
+#define TINYGLTF_NO_STB_IMAGE_WRITE
+#include "tiny_gltf.h"
 
 constexpr uint32_t maxFramesInFlight{ 2 };
 uint32_t imageIndex{ 0 };
@@ -75,14 +80,25 @@ VkDescriptorPool descriptorPool{ VK_NULL_HANDLE };
 VkDescriptorSetLayout descriptorSetLayoutTex{ VK_NULL_HANDLE };
 VkDescriptorSet descriptorSetTex{ VK_NULL_HANDLE };
 Slang::ComPtr<slang::IGlobalSession> slangGlobalSession;
-glm::vec3 camPos{ 0.0f, 0.0f, -6.0f };
 glm::vec3 objectRotations[3]{};
 glm::ivec2 windowSize{};
+
+#define VERTEX_IMPLEMENTATION
 struct Vertex {
 	glm::vec3 pos;
 	glm::vec3 normal;
 	glm::vec2 uv;
 };
+
+#include "gltfLoader.h"
+
+// camera setup
+glm::vec3 camPos{ 0.0f, 0.0f, -6.0f };
+glm::vec3 camFront{ 0.0f, 0.0f, -1.0f };
+glm::vec3 camUp{ 0.0f, -1.0f, 0.0f };
+float yaw = -90.0f;
+float pitch = 0.0f;
+float sensitivity = 0.1f;
 
 static inline void chk(VkResult result) {
 	if (result != VK_SUCCESS) {
@@ -107,6 +123,18 @@ static inline void chk(bool result) {
 	}
 }
 
+class Model {
+public:
+	Model() {}
+
+	void set_vertices(const std::vector<Vertex>& verts) {
+		verts_ = verts;
+	}
+private:
+	std::vector<Vertex> verts_;
+
+};
+
 int main(int argc, char* argv[])
 {
 	// Make sure asset folder is present from the current working directory
@@ -118,7 +146,7 @@ int main(int argc, char* argv[])
 	chk(SDL_Vulkan_LoadLibrary(NULL));
 	volkInitialize();
 	// Instance
-	VkApplicationInfo appInfo{ .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .pApplicationName = "How to Vulkan", .apiVersion = VK_API_VERSION_1_3 };
+	VkApplicationInfo appInfo{ .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .pApplicationName = "cgBox", .apiVersion = VK_API_VERSION_1_3 };
 	uint32_t instanceExtensionsCount{ 0 };
 	char const* const* instanceExtensions{ SDL_Vulkan_GetInstanceExtensions(&instanceExtensionsCount) };
 	VkInstanceCreateInfo instanceCI{
@@ -242,6 +270,17 @@ int main(int argc, char* argv[])
 	VkImageViewCreateInfo depthViewCI{ .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = depthImage, .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = depthFormat, .subresourceRange{.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT, .levelCount = 1, .layerCount = 1 } };
 	chk(vkCreateImageView(device, &depthViewCI, nullptr, &depthImageView));
 	// Mesh data
+
+
+	std::vector<Vertex> vertices;
+	std::vector<uint32_t> indices;
+	chk(loadGltf("assets/sponza.glb", vertices, indices));
+	const VkDeviceSize indexCount{ indices.size() };
+
+
+
+
+	/*
 	tinyobj::attrib_t attrib;
 	std::vector<tinyobj::shape_t> shapes;
 	std::vector<tinyobj::material_t> materials;
@@ -259,8 +298,9 @@ int main(int argc, char* argv[])
 		vertices.push_back(v);
 		indices.push_back(indices.size());
 	}
+	*/
 	VkDeviceSize vBufSize{ sizeof(Vertex) * vertices.size() };
-	VkDeviceSize iBufSize{ sizeof(uint16_t) * indices.size() };
+	VkDeviceSize iBufSize{ sizeof(uint32_t) * indices.size() };
 	VkBufferCreateInfo bufferCI{ .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = vBufSize + iBufSize, .usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT };
 	VmaAllocationCreateInfo vBufferAllocCI{ .flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_HOST_ACCESS_ALLOW_TRANSFER_INSTEAD_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT, .usage = VMA_MEMORY_USAGE_AUTO };
 	VmaAllocationInfo vBufferAllocInfo{};
@@ -473,11 +513,12 @@ int main(int argc, char* argv[])
 		chkSwapchain(vkAcquireNextImageKHR(device, swapchain, UINT64_MAX, imageAcquiredSemaphores[frameIndex], VK_NULL_HANDLE, &imageIndex));
 		// Update shader data
 		shaderData.projection = glm::perspective(glm::radians(45.0f), (float)windowSize.x / (float)windowSize.y, 0.1f, 32.0f);
-		shaderData.view = glm::translate(glm::mat4(1.0f), camPos);
+		//shaderData.view = glm::translate(glm::mat4(1.0f), camPos);
 		for (auto i = 0; i < 3; i++) {
 			auto instancePos = glm::vec3((float)(i - 1) * 3.0f, 0.0f, 0.0f);
 			shaderData.model[i] = glm::translate(glm::mat4(1.0f), instancePos) * glm::mat4_cast(glm::quat(objectRotations[i]));
 		}
+
 		memcpy(shaderDataBuffers[frameIndex].allocationInfo.pMappedData, &shaderData, sizeof(ShaderData));
 		// Build command buffer
 		auto cb = commandBuffers[frameIndex];
@@ -535,7 +576,7 @@ int main(int argc, char* argv[])
 			.pDepthAttachment = &depthAttachmentInfo
 		};
 		vkCmdBeginRendering(cb, &renderingInfo);
-		VkViewport vp{ .width = static_cast<float>(windowSize.x), .height = static_cast<float>(windowSize.y), .minDepth = 0.0f, .maxDepth = 1.0f};
+		VkViewport vp{.width = static_cast<float>(windowSize.x), .height = static_cast<float>(windowSize.y), .minDepth = 0.0f, .maxDepth = 1.0f};
 		vkCmdSetViewport(cb, 0, 1, &vp);
 		VkRect2D scissor{ .extent{ .width = static_cast<uint32_t>(windowSize.x), .height = static_cast<uint32_t>(windowSize.y) } };
 		vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
@@ -543,9 +584,9 @@ int main(int argc, char* argv[])
 		vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 0, 1, &descriptorSetTex, 0, nullptr);
 		VkDeviceSize vOffset{ 0 };
 		vkCmdBindVertexBuffers(cb, 0, 1, &vBuffer, &vOffset);
-		vkCmdBindIndexBuffer(cb, vBuffer, vBufSize, VK_INDEX_TYPE_UINT16);
+		vkCmdBindIndexBuffer(cb, vBuffer, vBufSize, VK_INDEX_TYPE_UINT32);
 		vkCmdPushConstants(cb, pipelineLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(VkDeviceAddress), &shaderDataBuffers[frameIndex].deviceAddress);
-		vkCmdDrawIndexed(cb, indexCount, 3, 0, 0, 0);
+		vkCmdDrawIndexed(cb, (uint32_t)indexCount, 1, 0, 0, 0);
 		vkCmdEndRendering(cb);
 		VkImageMemoryBarrier2 barrierPresent{
 			.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
@@ -588,17 +629,84 @@ int main(int argc, char* argv[])
 		// Event polling
 		float elapsedTime{ (SDL_GetTicks() - lastTime) / 1000.0f };
 		lastTime = SDL_GetTicks();
+
+		// Key inputs
+		float movespeed = 2.0f;
+		const bool* key_states = SDL_GetKeyboardState(NULL);
+		if (key_states[SDL_SCANCODE_LSHIFT]) {
+			movespeed = 8.0f;
+		}
+		if (key_states[SDL_SCANCODE_W]) {
+			camPos += elapsedTime * movespeed * camFront;
+		}
+		if (key_states[SDL_SCANCODE_S]) {
+			camPos -= elapsedTime * movespeed * camFront;
+		}
+		if (key_states[SDL_SCANCODE_D]) {
+			camPos -= glm::normalize(glm::cross(camUp, camFront)) * elapsedTime * movespeed;
+		}
+		if (key_states[SDL_SCANCODE_A]) {
+			camPos += glm::normalize(glm::cross(camUp, camFront)) * elapsedTime * movespeed;
+		}
+		if (key_states[SDL_SCANCODE_E]) {
+			camPos.y += elapsedTime * movespeed;
+		}
+		if (key_states[SDL_SCANCODE_Q]) {
+			camPos.y -= elapsedTime * movespeed;
+		}
+		if (key_states[SDL_SCANCODE_ESCAPE]) {
+			SDL_SetWindowRelativeMouseMode(window, false);
+		}
+
+		shaderData.view = glm::lookAt(camPos, camPos + camFront, camUp);
+
+		// Window flag tests :3
+		
+		SDL_WindowFlags flag = SDL_GetWindowFlags(window);
+		if (flag & SDL_WINDOW_MINIMIZED) {
+			// camPos.x -= elapsedTime * 10.0f;
+		}
+		
+
 		for (SDL_Event event; SDL_PollEvent(&event);) {
 			if (event.type == SDL_EVENT_QUIT) {
 				quit = true;
 				break;
 			}
+
+			if (event.button.button == SDL_BUTTON_LEFT) {
+				SDL_SetWindowRelativeMouseMode(window, true);
+			}
+
+			if (event.type == SDL_EVENT_MOUSE_MOTION) {
+				float xoffset = -event.motion.xrel * sensitivity;
+				float yoffset = -event.motion.yrel * sensitivity;
+
+				yaw += xoffset;
+				pitch += yoffset;
+
+				// clamp pitch to prevent flipping
+				if (pitch > 89.0f)
+					pitch = 89.0f;
+				if (pitch < -89.0f)
+					pitch = -89.0f;
+
+				glm::vec3 direction;
+				direction.x = cos(glm::radians(yaw)) * cos(glm::radians(pitch));
+				direction.y = sin(glm::radians(pitch));
+				direction.z = sin(glm::radians(yaw)) * cos(glm::radians(pitch));
+
+				camFront = glm::normalize(direction);
+			}
+
+			
 			if (event.type == SDL_EVENT_MOUSE_MOTION) {
 				if (event.button.button == SDL_BUTTON_LEFT) {
 					objectRotations[shaderData.selected].x -= (float)event.motion.yrel * elapsedTime;
 					objectRotations[shaderData.selected].y += (float)event.motion.xrel * elapsedTime;
 				}
 			}
+			
 			if (event.type == SDL_EVENT_MOUSE_WHEEL) {
 				camPos.z += (float)event.wheel.y * elapsedTime * 10.0f;
 			}

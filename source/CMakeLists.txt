@@ -4,7 +4,7 @@
 cmake_minimum_required(VERSION 3.20 FATAL_ERROR)
 set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} "${CMAKE_SOURCE_DIR}/cmake")
 include(FetchContent)
-set(NAME CGBox)
+set(NAME cgBox)
 project(${NAME})
 
 if (NOT IS_DIRECTORY $ENV{VULKAN_SDK})
@@ -21,6 +21,7 @@ endif()
 include_directories(SYSTEM $ENV{VULKAN_SDK}/include)
 # These are not part of the SDK
 include_directories(external/tinyobj)
+include_directories(external/tinygltf)
 include_directories(external/ktx/include)
 include_directories(external/ktx/other_include)
 
@@ -56,7 +57,7 @@ set(KTX_SOURCES
     ${KTX_DIR}/lib/memstream.c
     ${KTX_DIR}/lib/filestream.c
     ${KTX_DIR}/lib/vkloader.c)
-add_library(ktx STATIC ${KTX_SOURCES})
+add_library(ktx STATIC ${KTX_SOURCES} "gltfLoader.h" )
 
 if (TARGET Vulkan::Vulkan)
     target_link_libraries(ktx PUBLIC Vulkan::Vulkan)
@@ -79,7 +80,7 @@ if(MSVC)
 endif()
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/")
 
-add_executable(${NAME} main.cpp assets/shader.slang)
+add_executable(${NAME} main.cpp assets/shader.slang "gltfLoader.h" )
 target_compile_definitions(${NAME} PRIVATE VK_NO_PROTOTYPES)
 if (WIN32)
     target_compile_definitions(${NAME} PRIVATE _CRT_SECURE_NO_WARNINGS)
