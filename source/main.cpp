@@ -468,6 +468,7 @@ int main(int argc, char* argv[])
 	std::vector<VkDescriptorImageInfo> textureDescriptors{};
 	for (const GltfImage& img : gltfImages) {
 		textures.push_back(createTexture(img.pixels.data(), img.width, img.height, img.srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM));
+		textureDescriptors.push_back({ .sampler = textures.back().sampler, .imageView = textures.back().view, .imageLayout = VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL });
 	}
 
 
@@ -925,9 +926,9 @@ int main(int argc, char* argv[])
 	vmaDestroyBuffer(allocator, materialsBuffer, materialsAllocation);
 	for (auto i = 0; i < textures.size(); i++) {
 		vkDestroyImageView(device, textures[i].view, nullptr);
-		vkDestroySampler(device, textures[i].sampler, nullptr);
 		vmaDestroyImage(allocator, textures[i].image, textures[i].allocation);
 	}
+	vkDestroySampler(device, sharedSampler, nullptr);
 	vkDestroyDescriptorSetLayout(device, descriptorSetLayoutTex, nullptr);
 	vkDestroyDescriptorPool(device, descriptorPool, nullptr);
 	vkDestroyPipelineLayout(device, pipelineLayout, nullptr);

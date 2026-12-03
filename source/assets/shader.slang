@@ -81,5 +81,8 @@ float4 main(VSOutput input) {
     if (mat.baseColorTexture >= 0) {
         albedo *= textures[NonUniformResourceIndex(mat.baseColorTexture)].Sample(input.UV);
     }
+    if (albedo.a < 0.01) {
+        discard;
+    }
     return float4(diffuse * albedo.rgb + specular, 1.0);
 }
