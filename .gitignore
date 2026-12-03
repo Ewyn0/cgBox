@@ -6,6 +6,8 @@
 *.user
 *.sln.docstates
 
+source/assets/sponza.glb
+
 # Build results
 [Dd]ebug/
 [Dd]ebugPublic/

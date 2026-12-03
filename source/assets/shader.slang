@@ -20,6 +20,26 @@ struct ShaderData {
     uint32_t selected;
 };
 
+struct Material {
+    float4 baseColorFactor;
+    float4 emissiveFactor;
+    float metallicFactor;
+    float roughnessFactor;
+    int baseColorTexture;
+    int metallicRoughnessTexture;
+    int normalTexture;
+    int occlusionTexture;
+    int emissiveTexture;
+    int padding;
+};
+
+struct PushData {
+    ShaderData* shaderData;
+    Material* materials;
+    uint materialIndex;
+};
+[[vk::push_constant]] ConstantBuffer<PushData> push;
+
 struct VSOutput {
     float4 Pos : SV_POSITION;
     float3 Normal;
@@ -48,6 +68,7 @@ VSOutput main(VSInput input, uniform ShaderData *shaderData, uint instanceIndex 
 
 [shader("fragment")]
 float4 main(VSOutput input) {
+    Material mat = push.materials[push.materialIndex];
     // Phong lighting
     float3 N = normalize(input.Normal);
     float3 L = normalize(input.LightVec);
@@ -56,6 +77,9 @@ float4 main(VSOutput input) {
     float3 diffuse = max(dot(N, L), 0.0025);
     float3 specular = pow(max(dot(R, V), 0.0), 16.0) * 0.75;
     // Sample from texture
-    float3 color = float3(0.5f, 0.5f, 0.3f);//= textures[NonUniformResourceIndex(input.InstanceIndex)].Sample(input.UV).rgb * input.Factor;
-    return float4(diffuse * color.rgb + specular, 1.0);
+    float4 albedo = mat.baseColorFactor; //= textures[NonUniformResourceIndex(input.InstanceIndex)].Sample(input.UV).rgb * input.Factor;
+    if (mat.baseColorTexture >= 0) {
+        albedo *= textures[NonUniformResourceIndex(mat.baseColorTexture)].Sample(input.UV);
+    }
+    return float4(diffuse * albedo.rgb + specular, 1.0);
 }

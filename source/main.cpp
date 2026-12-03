@@ -75,7 +75,15 @@ struct Texture {
 	VkImageView view{ VK_NULL_HANDLE };
 	VkSampler sampler{ VK_NULL_HANDLE };
 };
-std::array<Texture, 3> textures{};
+VkBuffer materialsBuffer{ VK_NULL_HANDLE };
+VmaAllocation materialsAllocation{ VK_NULL_HANDLE };
+VkDeviceAddress materialsAddress{};
+struct PushData { 
+	VkDeviceAddress shaderData; 
+	VkDeviceAddress materials; 
+	uint32_t materialIndex; 
+};
+std::vector<Texture> textures;
 VkDescriptorPool descriptorPool{ VK_NULL_HANDLE };
 VkDescriptorSetLayout descriptorSetLayoutTex{ VK_NULL_HANDLE };
 VkDescriptorSet descriptorSetTex{ VK_NULL_HANDLE };
@@ -89,6 +97,41 @@ struct Vertex {
 	glm::vec3 normal;
 	glm::vec2 uv;
 };
+
+struct GpuMaterial {
+	glm::vec4 baseColorFactor{ 1.0f };
+	glm::vec4 emissiveFactor{ 0.0f };
+	float metallicFactor{ 1.0f };
+	float roughnessFactor{ 1.0f };
+	int32_t baseColorTexture{ -1 };
+	int32_t metallicRoughnessTexture{ -1 };
+	int32_t normalTexture{ -1 };
+	int32_t occlusionTexture{ -1 };
+	int32_t emissiveTexture{ -1 };
+	int32_t padding{ 0 };
+};
+
+struct DrawRange { 
+	uint32_t firstIndex; 
+	uint32_t indexCount; 
+	int32_t material; 
+};
+
+struct GltfImage { 
+	std::vector<unsigned char> pixels; 
+	uint32_t width{ 1 }, height{ 1 }; 
+	bool srgb{ false };
+};
+
+VkSamplerCreateInfo samplerCI{
+	.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+	.magFilter = VK_FILTER_LINEAR, .minFilter = VK_FILTER_LINEAR,
+	.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR, // address modes default to REPEAT, which is also glTF's default too
+	.anisotropyEnable = VK_TRUE, .maxAnisotropy = 8.0f,
+	.maxLod = VK_LOD_CLAMP_NONE
+};
+VkSampler sharedSampler;
+
 
 #include "gltfLoader.h"
 
@@ -134,6 +177,82 @@ private:
 	std::vector<Vertex> verts_;
 
 };
+
+Texture createTexture(const unsigned char* pixels, uint32_t width, uint32_t height, VkFormat format) {
+	Texture tex{};
+	const uint32_t mipLevels = static_cast<uint32_t>(std::floor(std::log2(std::max(width, height)))) + 1;
+
+	// 1. Image (room for every mip level) and view
+	VkImageCreateInfo imageCI{
+		.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .format = format,
+		.extent = { width, height, 1 }, .mipLevels = mipLevels, .arrayLayers = 1,
+		.samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
+		.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, // SRC because blits read from it
+		.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED
+	};
+	VmaAllocationCreateInfo imageAllocCI{ .usage = VMA_MEMORY_USAGE_AUTO };
+	chk(vmaCreateImage(allocator, &imageCI, &imageAllocCI, &tex.image, &tex.allocation, nullptr));
+	VkImageViewCreateInfo viewCI{ .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = tex.image, .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = format,
+		.subresourceRange = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .levelCount = mipLevels, .layerCount = 1 } };
+	chk(vkCreateImageView(device, &viewCI, nullptr, &tex.view));
+	tex.sampler = sharedSampler;
+
+	// 2. Staging buffer holding the pixels
+	VkBuffer staging{}; VmaAllocation stagingAlloc{}; VmaAllocationInfo stagingInfo{};
+	VkBufferCreateInfo stagingCI{ .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = (VkDeviceSize)width * height * 4, .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT };
+	VmaAllocationCreateInfo stagingAllocCI{ .flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT, .usage = VMA_MEMORY_USAGE_AUTO };
+	chk(vmaCreateBuffer(allocator, &stagingCI, &stagingAllocCI, &staging, &stagingAlloc, &stagingInfo));
+	memcpy(stagingInfo.pMappedData, pixels, (size_t)width * height * 4);
+
+	// 3. Record: copy to mip 0, then build the other levels by blitting
+	VkCommandBuffer cb{};
+	VkCommandBufferAllocateInfo cbAI{ .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = commandPool, .commandBufferCount = 1 };
+	chk(vkAllocateCommandBuffers(device, &cbAI, &cb));
+	VkCommandBufferBeginInfo beginInfo{ .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
+	chk(vkBeginCommandBuffer(cb, &beginInfo));
+
+	// Deliberately blunt barrier (everything waits for everything): simple to understand, and speed doesn't matter at load time
+	auto transition = [&](uint32_t baseMip, uint32_t mipCount, VkImageLayout oldLayout, VkImageLayout newLayout) {
+	VkImageMemoryBarrier2 barrier{
+		.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+		.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, .srcAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,
+		.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, .dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,
+		.oldLayout = oldLayout, .newLayout = newLayout, .image = tex.image,
+		.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, baseMip, mipCount, 0, 1 }
+	};
+	VkDependencyInfo dep{ .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .imageMemoryBarrierCount = 1, .pImageMemoryBarriers = &barrier };
+	vkCmdPipelineBarrier2(cb, &dep);
+	};
+
+	transition(0, mipLevels, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+	VkBufferImageCopy copy{ .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .imageExtent = { width, height, 1 } };
+	vkCmdCopyBufferToImage(cb, staging, tex.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+
+	int32_t mipW = (int32_t)width, mipH = (int32_t)height;
+	for (uint32_t i = 1; i < mipLevels; i++) {
+		transition(i - 1, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);   // level i-1 is finished, now we read it
+		const int32_t nextW = std::max(mipW / 2, 1), nextH = std::max(mipH / 2, 1);
+		VkImageBlit blit{
+			.srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, i - 1, 0, 1 }, .srcOffsets = { { 0, 0, 0 }, { mipW, mipH, 1 } },
+			.dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, i, 0, 1 },     .dstOffsets = { { 0, 0, 0 }, { nextW, nextH, 1 } }
+		};
+		vkCmdBlitImage(cb, tex.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, tex.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_LINEAR);
+		mipW = nextW; mipH = nextH;
+	}
+	// Levels 0..n-2 are in TRANSFER_SRC, the last one is still in TRANSFER_DST. Move all to the layout your shader reads from.
+	if (mipLevels > 1) transition(0, mipLevels - 1, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL);
+	transition(mipLevels - 1, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL);
+	chk(vkEndCommandBuffer(cb));
+
+	// 4. Submit and wait (simple, but one submit per texture; batch these later if loading is slow)
+	VkCommandBufferSubmitInfo cbInfo{ .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO, .commandBuffer = cb };
+	VkSubmitInfo2 submit{ .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2, .commandBufferInfoCount = 1, .pCommandBufferInfos = &cbInfo };
+	chk(vkQueueSubmit2(queue, 1, &submit, VK_NULL_HANDLE));
+	chk(vkQueueWaitIdle(queue));
+	vkFreeCommandBuffers(device, commandPool, 1, &cb);
+	vmaDestroyBuffer(allocator, staging, stagingAlloc);
+	return tex;
+}
 
 int main(int argc, char* argv[])
 {
@@ -206,7 +325,7 @@ int main(int argc, char* argv[])
 	VmaAllocatorCreateInfo allocatorCI{ .flags = VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT, .physicalDevice = devices[deviceIndex], .device = device, .pVulkanFunctions = &vkFunctions, .instance = instance };
 	chk(vmaCreateAllocator(&allocatorCI, &allocator));
 	// Window and surface
-	SDL_Window* window = SDL_CreateWindow("How to Vulkan", 1280u, 720u, SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE);
+	SDL_Window* window = SDL_CreateWindow("cgBox", 1280u, 720u, SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE);
 	assert(window);
 	chk(SDL_Vulkan_CreateSurface(window, instance, nullptr, &surface));
 	chk(SDL_GetWindowSize(window, &windowSize.x, &windowSize.y));
@@ -274,7 +393,10 @@ int main(int argc, char* argv[])
 
 	std::vector<Vertex> vertices;
 	std::vector<uint32_t> indices;
-	chk(loadGltf("assets/sponza.glb", vertices, indices));
+	std::vector<GpuMaterial> materials;
+	std::vector<GltfImage> gltfImages;
+	std::vector<DrawRange> draws;
+	chk(loadGltf("assets/sponza.glb", vertices, indices, materials, gltfImages, draws));
 	const VkDeviceSize indexCount{ indices.size() };
 
 
@@ -315,6 +437,15 @@ int main(int argc, char* argv[])
 		VkBufferDeviceAddressInfo uBufferBdaInfo{ .sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, .buffer = shaderDataBuffers[i].buffer };
 		shaderDataBuffers[i].deviceAddress = vkGetBufferDeviceAddress(device, &uBufferBdaInfo);
 	}
+	// Materials Buffer
+	VkBufferCreateInfo materialsBufferCI{ .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = sizeof(GpuMaterial) * materials.size(), .usage = VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT };
+	VmaAllocationCreateInfo materialsAllocCI{ .flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT, .usage = VMA_MEMORY_USAGE_AUTO };
+	VmaAllocationInfo materialsAllocInfo{};
+	chk(vmaCreateBuffer(allocator, &materialsBufferCI, &materialsAllocCI, &materialsBuffer, &materialsAllocation, &materialsAllocInfo));
+	memcpy(materialsAllocInfo.pMappedData, materials.data(), sizeof(GpuMaterial)* materials.size());
+	VkBufferDeviceAddressInfo materialsBdaInfo{ .sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, .buffer = materialsBuffer };
+	materialsAddress = vkGetBufferDeviceAddress(device, &materialsBdaInfo);
+
 	// Sync objects
 	VkSemaphoreCreateInfo semaphoreCI{ .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
 	VkFenceCreateInfo fenceCI{ .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, .flags = VK_FENCE_CREATE_SIGNALED_BIT };
@@ -331,9 +462,16 @@ int main(int argc, char* argv[])
 	chk(vkCreateCommandPool(device, &commandPoolCI, nullptr, &commandPool));
 	VkCommandBufferAllocateInfo cbAllocCI{ .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = commandPool, .commandBufferCount = maxFramesInFlight };
 	chk(vkAllocateCommandBuffers(device, &cbAllocCI, commandBuffers.data()));
+
+	chk(vkCreateSampler(device, &samplerCI, nullptr, &sharedSampler));
 	// Texture images
 	std::vector<VkDescriptorImageInfo> textureDescriptors{};
-	for (auto i = 0; i < textures.size(); i++) {
+	for (const GltfImage& img : gltfImages) {
+		textures.push_back(createTexture(img.pixels.data(), img.width, img.height, img.srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM));
+	}
+
+
+	/*for (auto i = 0; i < textures.size(); i++) {
 		ktxTexture* ktxTexture{ nullptr };
 		std::string filename = "assets/suzanne" + std::to_string(i) + ".ktx";
 		ktxTexture_CreateFromNamedFile(filename.c_str(), KTX_TEXTURE_CREATE_LOAD_IMAGE_DATA_BIT, &ktxTexture);
@@ -426,7 +564,7 @@ int main(int argc, char* argv[])
 		chk(vkCreateSampler(device, &samplerCI, nullptr, &textures[i].sampler));
 		ktxTexture_Destroy(ktxTexture);
 		textureDescriptors.push_back({ .sampler = textures[i].sampler, .imageView = textures[i].view, .imageLayout = VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL });
-	}
+	} */
 	// Descriptor (indexing)
 	VkDescriptorBindingFlags descVariableFlag{ VK_DESCRIPTOR_BINDING_VARIABLE_DESCRIPTOR_COUNT_BIT };
 	VkDescriptorSetLayoutBindingFlagsCreateInfo descBindingFlags{ .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO, .bindingCount = 1, .pBindingFlags = &descVariableFlag };
@@ -457,7 +595,7 @@ int main(int argc, char* argv[])
 	VkShaderModule shaderModule{};
 	chk(vkCreateShaderModule(device, &shaderModuleCI, nullptr, &shaderModule));
 	// Pipeline
-	VkPushConstantRange pushConstantRange{ .stageFlags = VK_SHADER_STAGE_VERTEX_BIT, .size = sizeof(VkDeviceAddress) };
+	VkPushConstantRange pushConstantRange{ .stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, .size = sizeof(PushData) };
 	VkPipelineLayoutCreateInfo pipelineLayoutCI{ .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1, .pSetLayouts = &descriptorSetLayoutTex, .pushConstantRangeCount = 1, .pPushConstantRanges = &pushConstantRange };
 	chk(vkCreatePipelineLayout(device, &pipelineLayoutCI, nullptr, &pipelineLayout));
 	std::vector<VkPipelineShaderStageCreateInfo> shaderStages{
@@ -585,8 +723,17 @@ int main(int argc, char* argv[])
 		VkDeviceSize vOffset{ 0 };
 		vkCmdBindVertexBuffers(cb, 0, 1, &vBuffer, &vOffset);
 		vkCmdBindIndexBuffer(cb, vBuffer, vBufSize, VK_INDEX_TYPE_UINT32);
+		PushData push{ .shaderData = shaderDataBuffers[frameIndex].deviceAddress, .materials = materialsAddress };
+		for (const DrawRange& d : draws) {
+			push.materialIndex = d.material;
+			vkCmdPushConstants(cb, pipelineLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), &push);
+			vkCmdDrawIndexed(cb, d.indexCount, 1, d.firstIndex, 0, 0);
+		}
+		/*
+		vkCmdBindIndexBuffer(cb, vBuffer, vBufSize, VK_INDEX_TYPE_UINT32);
 		vkCmdPushConstants(cb, pipelineLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(VkDeviceAddress), &shaderDataBuffers[frameIndex].deviceAddress);
 		vkCmdDrawIndexed(cb, (uint32_t)indexCount, 1, 0, 0, 0);
+		*/
 		vkCmdEndRendering(cb);
 		VkImageMemoryBarrier2 barrierPresent{
 			.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
@@ -775,6 +922,7 @@ int main(int argc, char* argv[])
 		vkDestroyImageView(device, swapchainImageViews[i], nullptr);
 	}
 	vmaDestroyBuffer(allocator, vBuffer, vBufferAllocation);
+	vmaDestroyBuffer(allocator, materialsBuffer, materialsAllocation);
 	for (auto i = 0; i < textures.size(); i++) {
 		vkDestroyImageView(device, textures[i].view, nullptr);
 		vkDestroySampler(device, textures[i].sampler, nullptr);

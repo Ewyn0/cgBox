@@ -103,7 +103,7 @@ glm::mat4 localTransform(const tinygltf::Node& node) {
 }
 
 void addPrimitive(const tinygltf::Model& model, const tinygltf::Primitive& prim, const glm::mat4& world,
-	std::vector<Vertex>& vertices, std::vector<uint32_t>& indices) {
+	std::vector<Vertex>& vertices, std::vector<uint32_t>& indices, std::vector<DrawRange>& draws) {
 	if (prim.mode != TINYGLTF_MODE_TRIANGLES) return;
 	if (prim.attributes.count("POSITION") == 0) return;
 
@@ -147,23 +147,27 @@ void addPrimitive(const tinygltf::Model& model, const tinygltf::Primitive& prim,
 		for (size_t i = 0; i < vertexCount; i++) indices.push_back(firstVertex + (uint32_t)i);
 	}
 
+	draws.push_back({ (uint32_t)firstIndex, (uint32_t)(indices.size() - firstIndex), prim.material });
+
 	if (glm::determinant(world) < 0.0f) {
 		for (size_t i = firstIndex; i + 2 < indices.size(); i += 3) std::swap(indices[i + 1], indices[i + 2]);
 	}
 }
 
-void addNode(const tinygltf::Model& model, int nodeIndex, const glm::mat4& parentWorld, std::vector<Vertex>& vertices, std::vector<uint32_t>& indices) {
+void addNode(const tinygltf::Model& model, int nodeIndex, const glm::mat4& parentWorld, std::vector<Vertex>& vertices, std::vector<uint32_t>& indices,
+	std::vector<DrawRange>& draws) {
 	const tinygltf::Node& node = model.nodes[nodeIndex];
 	const glm::mat4 world = parentWorld * localTransform(node);
 	if (node.mesh >= 0) {
 		for (const tinygltf::Primitive& prim : model.meshes[node.mesh].primitives)
-			addPrimitive(model, prim, world, vertices, indices);
+			addPrimitive(model, prim, world, vertices, indices, draws);
 	}
 	for (int child : node.children)
-		addNode(model, child, world, vertices, indices);
+		addNode(model, child, world, vertices, indices, draws);
 }
 
-bool loadGltf(const std::string& path, std::vector<Vertex>& vertices, std::vector<uint32_t>& indices) {
+bool loadGltf(const std::string& path, std::vector<Vertex>& vertices, std::vector<uint32_t>& indices, std::vector<GpuMaterial>& materials, std::vector<GltfImage>& images, 
+	std::vector<DrawRange>& draws) {
 	tinygltf::TinyGLTF loader;
 	tinygltf::Model model;
 	std::string err, warn;
@@ -175,6 +179,53 @@ bool loadGltf(const std::string& path, std::vector<Vertex>& vertices, std::vecto
 
 	const int sceneIndex = model.defaultScene >= 0 ? model.defaultScene : 0;
 	for (int root : model.scenes[sceneIndex].nodes)
-		addNode(model, root, glm::mat4(1.0f), vertices, indices);
+		addNode(model, root, glm::mat4(1.0f), vertices, indices, draws);
+
+	// glTF texture -> image index (-1 if the slot is empty)
+	auto imageOf = [&](int textureIndex) -> int32_t {
+		if (textureIndex < 0 || textureIndex >= (int)model.textures.size()) return -1;
+		const int source = model.textures[textureIndex].source;
+		return (source >= 0 && source < (int)model.images.size()) ? source : -1;
+	};
+	for (const tinygltf::Material& m : model.materials) {
+		const auto& pbr = m.pbrMetallicRoughness;
+		GpuMaterial g;
+		g.baseColorFactor = glm::vec4(pbr.baseColorFactor[0], pbr.baseColorFactor[1], pbr.baseColorFactor[2], pbr.baseColorFactor[3]);
+		g.emissiveFactor = glm::vec4(m.emissiveFactor[0], m.emissiveFactor[1], m.emissiveFactor[2], 0.0f);
+		g.metallicFactor = (float)pbr.metallicFactor;
+		g.roughnessFactor = (float)pbr.roughnessFactor;
+		g.baseColorTexture = imageOf(pbr.baseColorTexture.index);
+		g.metallicRoughnessTexture = imageOf(pbr.metallicRoughnessTexture.index);
+		g.normalTexture = imageOf(m.normalTexture.index);
+		g.occlusionTexture = imageOf(m.occlusionTexture.index);
+		g.emissiveTexture = imageOf(m.emissiveTexture.index);
+		materials.push_back(g);
+	}
+	materials.push_back(GpuMaterial{}); // default material for primitives that have none
+	for (DrawRange& d : draws) {
+		if (d.material < 0) d.material = (int32_t)materials.size() - 1;
+	}
+
+	// Images: copy the pixels tinygltf already decoded
+	images.resize(model.images.size());
+	for (size_t i = 0; i < model.images.size(); i++) {
+		const tinygltf::Image& src = model.images[i];
+		if (src.component == 4 && src.bits == 8 && src.width > 0 && src.height > 0 && src.image.size() == (size_t)src.width * src.height * 4) {
+			images[i].pixels = src.image;
+			images[i].width = src.width;
+			images[i].height = src.height;
+		}
+		else {
+			images[i].pixels = { 255, 255, 255, 255 }; // unsupported image: 1x1 white
+		}
+	}
+	for (const GpuMaterial& g : materials) { // mark color images as sRGB
+		if (g.baseColorTexture >= 0)
+			images[g.baseColorTexture].srgb = true;
+		if (g.emissiveTexture >= 0)
+			images[g.emissiveTexture].srgb = true;
+	}
+	if (images.empty()) 
+		images.push_back({ { 255, 255, 255, 255 }, 1, 1, false }); // the descriptor array must not be empty
 	return !vertices.empty();
 }
